@@ -31,15 +31,28 @@ templates = Jinja2Templates(directory="templates")
 
 initial_yyyymmdd =  '19900101'
 
-class QuestionData(BaseModel):
+class Question(BaseModel):
     syntax_id: str
     syntax: str
     japanese_sentence: str
 
-class AnswerData(BaseModel):
+class QuestionList(BaseModel):
+    questions: list[Question]
+
+class Validation(BaseModel):
+    syntax_id: str
+    is_correct: bool
+
+class ValidationList(BaseModel):
+    validations: list[Validation]
+
+class Evaluation(BaseModel):
     result: int
     correct_answer: str
     explanation: str
+
+class EvaluationList(BaseModel):
+    evaluations: list[Evaluation]
 
 class sessionData(BaseModel):
     session_id: str
@@ -671,7 +684,6 @@ def start(request: Request,
     finally:
         conn.close()
 
-    # 3. gemini APIを呼び出して質問を生成し、履歴データに書き出し
     rowNumber = 0
 
     if levelCategorySelect == "1":
@@ -717,19 +729,80 @@ def start(request: Request,
         else:
             levelname = "900"
 
+    pending_syntax = {str(syntax[0]): (syntax[1], syntax[2]) for syntax in target_syntax_data}
+    japanese_sentences = {}
+    remaining_ids = list(pending_syntax.keys())
+
+    MAX_GENERATION_ATTEMPTS = 5
+
+    for attempt in range(MAX_GENERATION_ATTEMPTS):
+        if not remaining_ids:
+            break
+
+        # call Gemini API to generate questions for the remaining syntax IDs
+        gen_response = call_gemini_api(
+            prompt=build_generation_prompt(
+                [(syntax_id, *pending_syntax[syntax_id]) for syntax_id in remaining_ids],
+                levelCategoryname,
+                levelname,
+            ),
+            response_schema=QuestionList,
+        )
+        generated = QuestionList.model_validate_json(gen_response.text).questions
+
+        print(f"1-prompt: {build_generation_prompt([(syntax_id, *pending_syntax[syntax_id]) for syntax_id in remaining_ids], levelCategoryname, levelname)}")
+        print(f"generated: {generated}")
+
+        for q in generated:
+            if q.syntax_id in pending_syntax:
+                japanese_sentences[q.syntax_id] = q.japanese_sentence
+
+        # missing_ids are those for which we did not get a valid japanese_sentence from Gemini
+        missing_ids = [syntax_id for syntax_id in remaining_ids if syntax_id not in japanese_sentences]
+
+        # to_validate_ids are those for which we got a japanese_sentence and need to validate them
+        to_validate_ids = [syntax_id for syntax_id in remaining_ids if syntax_id in japanese_sentences]
+
+        invalid_ids = []
+
+        if to_validate_ids:
+            # call Gemini API to validate the generated questions
+            val_response = call_gemini_api(
+                prompt=build_validation_prompt(
+                    [(syntax_id, *pending_syntax[syntax_id], japanese_sentences[syntax_id]) for syntax_id in to_validate_ids],
+                    levelCategoryname,
+                    levelname,
+                ),
+                response_schema=ValidationList,
+            )
+            validations = ValidationList.model_validate_json(val_response.text).validations
+
+            print(f"2-prompt: {build_validation_prompt([(syntax_id, *pending_syntax[syntax_id], japanese_sentences[syntax_id]) for syntax_id in to_validate_ids], levelCategoryname, levelname)}")
+            print(f"validations: {validations}")
+
+            # invalid_ids are those for which the validation failed
+            invalid_ids = [v.syntax_id for v in validations if not v.is_correct]
+
+        remaining_ids = missing_ids + invalid_ids
+
+        print(f"Attempt {attempt + 1}: Remaining invalid/missing syntax ID count: {len(remaining_ids)}")
+
+        if len(remaining_ids) > 0:
+            print(f"Remaining missing syntax IDs: {missing_ids}")
+            print(f"Remaining invalid syntax IDs: {invalid_ids}")
+            print(f"Japanese sentences generated so far: {japanese_sentences}")
+
+    if remaining_ids:
+        # Gemini kept flagging (or failing to return) these after all attempts; proceed with
+        # whatever was last generated for them rather than blocking the user's session.
+        print(f"japanese_sentence still invalid/missing after {MAX_GENERATION_ATTEMPTS} attempts: {remaining_ids}")
+
     conn = db_connect()
     try:
         with conn:
             cursor = conn.cursor()
-        
-            for syntax in target_syntax_data:
 
-                response_api = call_gemini_api(
-                    prompt="Please generate a question in Japanese based on the following English syntax: " + syntax[1] + ", meaning: " + syntax[2] + " and also follow levelSelect category: " + levelCategoryname + " and level: " + levelname + " in terms of vocabulary and grammar. The response should be in JSON format with the following structure: {\"syntax_id\": \"<syntax_id>\", \"syntax\": \"<syntax>\", \"japanese_sentence\": \"<japanese_sentence>\"}.",
-                    response_schema=QuestionData,  # Pydanticモデルを直接指定
-                )
-                
-                data = QuestionData.model_validate_json(response_api.text)
+            for syntax in target_syntax_data:
 
                 rowNumber += 1
 
@@ -742,7 +815,7 @@ def start(request: Request,
                      start_id,
                      rowNumber,
                      syntax[0],
-                     data.japanese_sentence,
+                     japanese_sentences.get(str(syntax[0]), ""),
                      datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                      datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
                 )
@@ -940,13 +1013,10 @@ def answer(request: Request,
         conn.close()
 
     response_api = call_gemini_api(
-        prompt="Please evaluate the following English sentence if it is use following syntax correctly and if it is correct compared to following japanese sentence. english sentence:" + answer + ", syntax:" + syntax_data[0] + ",japanese sentence:" + syntax_data[1] + ". The response should be in JSON format with the following structure: {\"result\": \"<result>\", \"correct_answer\": \"<correct_answer>\", \"Explanation\": \"<Explanation>\"}. <result> can be either 1(means 'correct') or 0(means 'incorrect'). If the answer is incorrect, provide the correct answer in <correct_answer> and a brief within 100 characters explanation in <Explanation>.",
-        response_schema=AnswerData,  # Pydanticモデルを直接指定
+        prompt=build_evaluate_prompt(answer, syntax_data[0], syntax_data[1]),
+        response_schema=EvaluationList,
     )
-    
-    data = AnswerData.model_validate_json(response_api.text)
-
-    print(data)
+    evaluations = EvaluationList.model_validate_json(response_api.text).evaluations
 
     conn = db_connect()
     try:
@@ -958,9 +1028,9 @@ def answer(request: Request,
                 "set answer = %s, result = %s, correct_answer = %s, explanation = %s, update_date = %s "
                 "where session_id = %s and start_id = %s and row_num = %s",
                 (answer,
-                 data.result,
-                 data.correct_answer,
-                 data.explanation,
+                 evaluations[0].result,
+                 evaluations[0].correct_answer,
+                 evaluations[0].explanation,
                  datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                  sessionId,
                  startId,
@@ -1043,9 +1113,9 @@ def answer(request: Request,
 
     return JSONResponse({
         "success": True,
-        "result": "correct" if data.result == 1 else "incorrect",
-        "correct_answer": data.correct_answer,
-        "explanation": data.explanation,
+        "result": "correct" if evaluations[0].result == 1 else "incorrect",
+        "correct_answer": evaluations[0].correct_answer,
+        "explanation": evaluations[0].explanation,
         "finished": finished
     })
 
@@ -1106,10 +1176,7 @@ def fix_result(request: Request,
                 cursor.execute(
                     "update M_Syntax "
                     "set next_review_date = to_char( "
-                    "                            CASE "
-                    "                                WHEN next_review_date = %s THEN %s::date "
-                    "                                ELSE to_date(next_review_date, 'YYYYMMDD') "
-                    "                            END + (review_interval || ' days')::interval, "
+                    "                            to_date(studied_date, 'YYYYMMDD') + (review_interval || ' days')::interval, "
                     "                            'YYYYMMDD' "
                     "                        ), "
                     "update_date = %s "
@@ -1177,6 +1244,50 @@ def get_password_hash(password: str) -> str:
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
     return bcrypt.checkpw(plain_password.encode('utf-8'), hashed_password.encode('utf-8'))
+
+def build_generation_prompt(items, levelCategoryname: str, levelname: str) -> str:
+
+    items_text = "\n".join(
+        f"- syntax_id: {syntax_id}, syntax: {syntax}, meaning: {meaning}"
+        for syntax_id, syntax, meaning in items
+    )
+
+    return (
+        "For each of the following English syntax items, please generate a target sentence written ENTIRELY IN JAPANESE.\n"
+        "The user will translate this Japanese sentence into English to test their understanding of the syntax. "
+        f"The vocabulary and grammar should be appropriate for {levelCategoryname} {levelname}.\n"
+        "CRITICAL REQUIREMENT: The `japanese_sentence` MUST be written 100% in Japanese. Do not include any English words or phrases in it.\n\n"
+        f"{items_text}\n\n"
+        "The response must be in JSON format with the following structure:\n"
+        '{"questions": [{"syntax_id": "<syntax_id>", "syntax": "<syntax>", "japanese_sentence": "<sentence in Japanese ONLY>"}, ...]}\n'
+        "Ensure exactly one entry for each syntax_id listed above."    )
+
+def build_validation_prompt(items, levelCategoryname: str, levelname: str) -> str:
+
+    items_text = "\n".join(
+        f"- syntax_id: {syntax_id}, syntax: {syntax}, meaning: {meaning}, japanese_sentence: {japanese_sentence}"
+        for syntax_id, syntax, meaning, japanese_sentence in items
+    )
+
+    return (
+        f"For each item below, strictly check two things:\n"
+        f"1. Whether `japanese_sentence` is **written entirely in Japanese** (if it contains English or any other non-Japanese language, it must be marked as false immediately).\n"
+        f"2. Whether it correctly and naturally uses the given English syntax and matches its meaning, at a level appropriate for {levelCategoryname} {levelname}.\n\n"
+        f"{items_text}\n\n"
+        "The response must be in JSON format with the following structure: "
+        '{"validations": [{"syntax_id": "<syntax_id>", "is_correct": <is_correct>, "reason": "<reason>"}, ...]}, '
+        "with exactly one entry for each syntax_id listed above."    )
+
+def build_evaluate_prompt(user_answer: str, syntax: str, japanese_sentence: str) -> str:
+    return (
+        "Please evaluate the following English sentence if it is use following syntax correctly and if it is correct compared to following japanese sentence. english sentence:"
+        f"{user_answer}, syntax: {syntax}, japanese sentence: {japanese_sentence}. "
+        "The response should be in JSON format with the following structure: "
+        '{"evaluations": [{"result": "<result>", "correct_answer": "<correct_answer>", "Explanation": "<Explanation>"}, ...]}, '
+        '"<result> can be either 1(means \'correct\') or 0(means \'incorrect\'). '
+        "If the answer is incorrect, provide the correct answer in <correct_answer> "
+        "and a brief within 100 characters explanation in <Explanation>."
+    )
 
 def call_gemini_api(prompt: str, response_schema: BaseModel):
 
@@ -1291,7 +1402,8 @@ def get_wrong_answers(sessionId: str, sessionData: sessionData):
                 "from T_History T1 "
                 "inner join M_Syntax M1 "
                 "on M1.user_id = %s and T1.syntax_id = M1.syntax_id "
-                "where T1.session_id = %s and T1.start_id = %s and T1.result = 0",
+                "where T1.session_id = %s and T1.start_id = %s and T1.result = 0 "
+                "order by T1.row_num",
                 (sessionData.user_id,
                  sessionId,
                  sessionData.current_start_id)
