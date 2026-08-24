@@ -1181,9 +1181,7 @@ def fix_result(request: Request,
                     "                        ), "
                     "update_date = %s "
                     "where user_id = %s and syntax_id = %s",
-                    (initial_yyyymmdd,
-                     datetime.now().strftime("%Y-%m-%d"),
-                     datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                    (datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                      userId,
                      syntaxId)
                 )
