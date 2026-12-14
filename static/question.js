@@ -84,9 +84,13 @@ let recognition = null;
 let mediaRecorder = null;
 let recordTimer = null;
 
-if (!SpeechRecognition && !canRecord) {
+if (!window.isSecureContext) {
+  // Browsers only allow the microphone on https:// or localhost
   voiceButton.disabled = true;
-  voiceButton.title = "このブラウザは音声入力に対応していません";
+  voiceStatus.textContent = "音声入力は https:// か localhost でアクセスした場合のみ使えます。";
+} else if (!SpeechRecognition && !canRecord) {
+  voiceButton.disabled = true;
+  voiceStatus.textContent = "このブラウザは音声入力に対応していません。";
 }
 
 function setListening(on, message) {
@@ -167,6 +171,12 @@ function startRecognition() {
     recognition.start();
   } catch (e) {
     recognition = null;
+    if (canRecord) {
+      useServerTranscribe = true;
+      startRecording();
+    } else {
+      voiceStatus.textContent = `音声入力を開始できませんでした: ${e.message || e}`;
+    }
   }
 }
 
