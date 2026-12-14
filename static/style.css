@@ -169,7 +169,7 @@ button:hover {
 
 .hint-area {
   display: flex;
-  align-items: right;
+  align-items: center;
   gap: 10px;
 }
 
@@ -179,11 +179,11 @@ button:hover {
 }
 
 #hint {
-  display: none;
+  visibility: hidden;
 }
 
 #hint.is-visible {
-  display: block;
+  visibility: visible;
 }
 
 #syntaxId:disabled {
@@ -196,6 +196,48 @@ button:hover {
 
 #answerInput {
   max-width: 100%;
+}
+
+/* voice input */
+.answer-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.answer-input-row input {
+  flex: 1;
+  max-width: none;
+  min-width: 0;
+}
+
+#voiceButton {
+  margin-top: 6px;
+  padding: 10px 14px;
+  font-size: 18px;
+  line-height: 1;
+}
+
+#voiceButton:disabled {
+  background: #cbd5e1;
+  cursor: not-allowed;
+}
+
+#voiceButton.is-listening {
+  background: #dc2626;
+  animation: voice-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes voice-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.5); }
+  50% { box-shadow: 0 0 0 8px rgba(220, 38, 38, 0); }
+}
+
+.voice-status {
+  margin: 4px 0 0;
+  color: #64748b;
+  font-size: 12px;
 }
 
 #japaneseSentence {
@@ -309,6 +351,163 @@ button:hover {
   margin: 8px 0;
 }
 
+/* start page menu (syntax cards + account actions) */
+.menu-section {
+  margin-top: 36px;
+}
+
+.menu-section-title {
+  margin: 0 0 12px 0;
+  font-size: 12px;
+  font-weight: bold;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #64748b;
+}
+
+.menu-cards {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 14px;
+}
+
+.menu-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 18px;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #ffffff;
+  color: inherit;
+  text-decoration: none;
+  transition: border-color 0.15s, box-shadow 0.15s, transform 0.15s;
+}
+
+.menu-card:hover {
+  border-color: #2563eb;
+  box-shadow: 0 6px 18px rgba(37, 99, 235, 0.12);
+  transform: translateY(-2px);
+}
+
+.menu-card:focus-visible,
+.account-chip:focus-visible {
+  outline: 3px solid rgba(37, 99, 235, 0.35);
+  outline-offset: 2px;
+}
+
+.menu-card-icon {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  background: #eff6ff;
+  color: #2563eb;
+}
+
+.menu-card-icon svg,
+.account-chip svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.menu-card-icon svg {
+  width: 22px;
+  height: 22px;
+}
+
+.menu-card-text {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.menu-card-title {
+  font-weight: bold;
+  font-size: 16px;
+}
+
+.menu-card-desc {
+  font-size: 13px;
+  color: #64748b;
+}
+
+.menu-card-arrow {
+  font-size: 24px;
+  color: #94a3b8;
+  transition: color 0.15s, transform 0.15s;
+}
+
+.menu-card:hover .menu-card-arrow {
+  color: #2563eb;
+  transform: translateX(3px);
+}
+
+.account-section {
+  padding-top: 24px;
+  border-top: 1px solid #e5e7eb;
+}
+
+.account-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.account-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 16px;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #334155;
+  font-size: 14px;
+  font-weight: bold;
+  text-decoration: none;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.account-chip svg {
+  width: 16px;
+  height: 16px;
+}
+
+.account-chip:hover {
+  background: #f1f5f9;
+  border-color: #94a3b8;
+}
+
+.account-chip-danger {
+  color: #dc2626;
+  border-color: #fecaca;
+}
+
+.account-chip-danger:hover {
+  background: #fef2f2;
+  border-color: #dc2626;
+}
+
+.account-chip-logout {
+  margin-left: auto;
+  background: #1f2937;
+  border-color: #1f2937;
+  color: #ffffff;
+}
+
+.account-chip-logout:hover {
+  background: #111827;
+  border-color: #111827;
+}
+
 .footer {
   text-align: center;
   padding: 20px;
@@ -348,8 +547,49 @@ button:hover {
     font-size: 12px;
   }
 
+  .menu-cards {
+    grid-template-columns: 1fr;
+  }
+
+  .account-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .account-chip {
+    justify-content: center;
+  }
+
+  .account-chip-logout {
+    grid-column: 1 / -1;
+    margin-left: 0;
+  }
+
   .syntax-table th,
   .syntax-table td {
     padding: 8px;
   }
+}
+/* hint toggle: low-key text link so it doesn't stand out */
+#displayButton {
+  padding: 4px 0;
+  background: none;
+  color: #94a3b8;
+  font-size: 12px;
+  font-weight: normal;
+  text-decoration: underline;
+}
+
+#displayButton:hover {
+  background: none;
+  color: #64748b;
+}
+
+/* keep the hint link right under the answer box */
+.form-group.answer-group {
+  margin-bottom: 4px;
+}
+
+.voice-status:empty {
+  display: none;
 }

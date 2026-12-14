@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <title>Practice Syntax of English Service</title>
-  <link rel="stylesheet" href="/static/style.css?v=2">
-  <script src="/static/question.js?v=1" defer></script>
+  <link rel="stylesheet" href="/static/style.css?v=8">
+  <script src="/static/question.js?v=4" defer></script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
 </head>
 <body>
@@ -28,12 +28,16 @@
                     <label for="japaneseSentence">Japanese sentence</label>
                     <p id="japaneseSentence"> {{ japaneseSentence }}</p>
                 </div>
-                <div class="form-group">
+                <div class="form-group answer-group">
                     <label for="answer">answer</label>
-                    <input id="answer" name="answer" type="text" required>
+                    <div class="answer-input-row">
+                        <input id="answer" name="answer" type="text" required>
+                        <button id="voiceButton" type="button" title="音声で入力">🎤</button>
+                    </div>
+                    <p id="voiceStatus" class="voice-status"></p>
                 </div>
                 <div class="hint-area">
-                    <button id = "displayButton" type="button" onclick="toggeleText()">display hint</button>
+                    <button id="displayButton" type="button" onclick="toggeleText()">display hint</button>
                     <p id="hint">Syntax: {{ syntax }}</p>
                 </div>
                 <div class="button-area">

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <title>Practice Syntax of English Service</title>
-  <link rel="stylesheet" href="/static/style.css?v=3">
+  <link rel="stylesheet" href="/static/style.css?v=6">
   <script src="/static/start.js?v=4" defer></script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
 </head>
@@ -45,25 +45,64 @@
                         <option value="0">-- レベルを選択してください --</option>
                     </select>
                 </div>
+                <div class="form-group">
+                    <label for="aiProviderSelect">AI</label>
+                    <select id="aiProviderSelect" name="aiProviderSelect">
+                        {% for value, label, model in ai_providers %}
+                        <option value="{{ value }}" {% if value == selected_ai_provider %}selected{% endif %}>{{ label }} ({{ model }})</option>
+                        {% endfor %}
+                    </select>
+                </div>
                 <div class="button-area">
                     <button id="submitButton" type="submit">
                         start
                     </button>
                 </div>
-                <div class="button-area">
-                    <button type="button" onclick="location.href='/list_syntax'">
-                        List Syntax
-                    </button>
-                    <button type="button" onclick="location.href='/edit_syntax'">
-                        edit Syntax
-                    </button>
-                </div>
-                <div class="button-area">
-                    <a href='/edit_user?mode=update'>edit user</a>
-                    <a href='/edit_user?mode=delete'>delete user</a>
-                    <a href='/'>log out</a>
-                </div>
             </form>
+
+            <nav class="menu-section" aria-label="Syntax menu">
+                <p class="menu-section-title">Syntax</p>
+                <div class="menu-cards">
+                    <a class="menu-card" href="/list_syntax">
+                        <span class="menu-card-icon">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg>
+                        </span>
+                        <span class="menu-card-text">
+                            <span class="menu-card-title">List syntax</span>
+                            <span class="menu-card-desc">登録済みの構文を一覧・編集・削除</span>
+                        </span>
+                        <span class="menu-card-arrow" aria-hidden="true">&rsaquo;</span>
+                    </a>
+                    <a class="menu-card" href="/edit_syntax">
+                        <span class="menu-card-icon">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+                        </span>
+                        <span class="menu-card-text">
+                            <span class="menu-card-title">Add syntax</span>
+                            <span class="menu-card-desc">新しい構文を登録</span>
+                        </span>
+                        <span class="menu-card-arrow" aria-hidden="true">&rsaquo;</span>
+                    </a>
+                </div>
+            </nav>
+
+            <nav class="menu-section account-section" aria-label="Account menu">
+                <p class="menu-section-title">Account</p>
+                <div class="account-actions">
+                    <a class="account-chip" href="/edit_user?mode=update">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+                        Edit user
+                    </a>
+                    <a class="account-chip account-chip-danger" href="/edit_user?mode=delete">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/></svg>
+                        Delete user
+                    </a>
+                    <a class="account-chip account-chip-logout" href="/logout">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>
+                        Log out
+                    </a>
+                </div>
+            </nav>
 
         </div>
         <div class="footer">

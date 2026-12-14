@@ -13,6 +13,7 @@ CREATE TABLE T_Start (
 	number_questions INTEGER NOT NULL,
 	level_category TEXT NOT NULL,
 	level TEXT NOT NULL,
+	ai_provider INTEGER NOT NULL,
 	complete_flg INTEGER NOT NULL DEFAULT 0,
 	previous_session_id TEXT,
 	previous_start_id INTEGER,
@@ -63,3 +64,20 @@ CREATE TABLE M_user (
 	update_date TEXT NOT NULL,
 	create_date TEXT NOT NULL
 );
+
+-- ai_provider_id = provider code * 100 + sequence number
+--   101, 102, ... : Gemini models
+--   201, 202, ... : Cerebras models
+CREATE TABLE M_AI_Provider (
+	ai_provider_id INTEGER PRIMARY KEY,
+	ai_provider_name TEXT NOT NULL,
+	model_name TEXT NOT NULL,
+	delete_flg INTEGER NOT NULL,
+	update_date TEXT NOT NULL,
+	create_date TEXT NOT NULL
+);
+
+-- migration for an existing database (adds T_Start.ai_provider)
+-- ALTER TABLE T_Start ADD COLUMN ai_provider INTEGER;
+-- UPDATE T_Start SET ai_provider = 101 WHERE ai_provider IS NULL;
+-- ALTER TABLE T_Start ALTER COLUMN ai_provider SET NOT NULL;

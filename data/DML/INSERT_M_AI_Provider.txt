@@ -1,0 +1,4 @@
+-- ai_provider_id = provider code * 100 + sequence number (1xx: Gemini, 2xx: Cerebras)
+INSERT INTO M_AI_Provider (ai_provider_id, ai_provider_name, model_name, delete_flg, update_date, create_date)
+VALUES(101, 'Gemini', 'gemini-3.1-flash-lite', 0, to_char(LOCALTIMESTAMP, 'YYYY-MM-DD HH24:MI:SS'), to_char(LOCALTIMESTAMP, 'YYYY-MM-DD HH24:MI:SS')),
+(201, 'Cerebras', 'qwen-3.8-27b', 0, to_char(LOCALTIMESTAMP, 'YYYY-MM-DD HH24:MI:SS'), to_char(LOCALTIMESTAMP, 'YYYY-MM-DD HH24:MI:SS'));

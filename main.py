@@ -1,13 +1,14 @@
 from datetime import datetime
 import bcrypt
-from fastapi import FastAPI, Request, Form, Query
-from fastapi.responses import HTMLResponse
+from fastapi import FastAPI, Request, Form, Query, File, UploadFile
+from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from fastapi.responses import JSONResponse
 from pathlib import Path
 from google import genai
 from google.genai import types
+from cerebras.cloud.sdk import Cerebras
 from pydantic import BaseModel, Field
 from sqlalchemy import create_engine, Column, Integer, String
 from sqlalchemy.ext.declarative import declarative_base
@@ -30,6 +31,13 @@ app.mount("/static", StaticFiles(directory="static"), name="static")
 templates = Jinja2Templates(directory="templates")
 
 initial_yyyymmdd =  '19900101'
+
+# M_AI_Provider.ai_provider_id = provider code * 100 + sequence number
+#   e.g. 101, 102, ... = Gemini models / 201, 202, ... = Cerebras models
+AI_PROVIDER_ID_BLOCK = 100
+AI_PROVIDER_GEMINI = 1
+AI_PROVIDER_CEREBRAS = 2
+DEFAULT_AI_PROVIDER = 201
 
 class Question(BaseModel):
     syntax_id: str
@@ -66,6 +74,7 @@ class startData(BaseModel):
     number_questions: int
     level_category: str
     level: str
+    ai_provider: int
 
 @app.get("/", response_class=HTMLResponse)
 def login(request: Request):
@@ -535,6 +544,14 @@ def login(request: Request,
     
     return response
 
+@app.get("/logout")
+def logout(request: Request):
+
+    response = RedirectResponse(url="/", status_code=303)
+    response.delete_cookie(key="session_id")
+
+    return response
+
 @app.get("/start", response_class=HTMLResponse)
 def start_page(request: Request):
 
@@ -545,7 +562,9 @@ def start_page(request: Request):
         request=request,
         name="start.html",
         context={
-            "pending": get_pending_transaction(userId)
+            "pending": get_pending_transaction(userId),
+            "ai_providers": get_ai_provider_master_data(),
+            "selected_ai_provider": get_ai_provider(request),
         }
     )
 
@@ -553,8 +572,15 @@ def start_page(request: Request):
 def start(request: Request,
           numberquestions: int = Form(...),
           levelCategorySelect: str = Form(...),
-          levelSelect: str = Form(...)):
-    
+          levelSelect: str = Form(...),
+          aiProviderSelect: int = Form(DEFAULT_AI_PROVIDER)):
+
+    if aiProviderSelect not in [row[0] for row in get_ai_provider_master_data()]:
+        return JSONResponse({
+            "success": False,
+            "message": "AIを選択してください"
+        })
+
     if numberquestions <= 0:
         return JSONResponse({
             "success": False,
@@ -662,15 +688,16 @@ def start(request: Request,
                 )
 
             cursor.execute("Insert into T_Start "
-                           "(session_id, start_id, start_date, number_questions, level_category, level, complete_flg, previous_session_id, previous_start_id, update_date, create_date) "
+                           "(session_id, start_id, start_date, number_questions, level_category, level, ai_provider, complete_flg, previous_session_id, previous_start_id, update_date, create_date) "
                            "values "
-                           "(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                           "(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                            (sessionId,
                             start_id,
                             datetime.now().strftime("%Y%m%d"),
                             numberquestions,
                             levelCategorySelect,
                             levelSelect,
+                            aiProviderSelect,
                             0,
                             None,
                             None,
@@ -739,8 +766,9 @@ def start(request: Request,
         if not remaining_ids:
             break
 
-        # call Gemini API to generate questions for the remaining syntax IDs
-        gen_response = call_gemini_api(
+        # call the selected AI API to generate questions for the remaining syntax IDs
+        gen_response = call_ai_api(
+            aiProviderSelect,
             prompt=build_generation_prompt(
                 [(syntax_id, *pending_syntax[syntax_id]) for syntax_id in remaining_ids],
                 levelCategoryname,
@@ -748,7 +776,7 @@ def start(request: Request,
             ),
             response_schema=QuestionList,
         )
-        generated = QuestionList.model_validate_json(gen_response.text).questions
+        generated = QuestionList.model_validate_json(gen_response).questions
 
         print(f"1-prompt: {build_generation_prompt([(syntax_id, *pending_syntax[syntax_id]) for syntax_id in remaining_ids], levelCategoryname, levelname)}")
         print(f"generated: {generated}")
@@ -766,8 +794,9 @@ def start(request: Request,
         invalid_ids = []
 
         if to_validate_ids:
-            # call Gemini API to validate the generated questions
-            val_response = call_gemini_api(
+            # call the selected AI API to validate the generated questions
+            val_response = call_ai_api(
+                aiProviderSelect,
                 prompt=build_validation_prompt(
                     [(syntax_id, *pending_syntax[syntax_id], japanese_sentences[syntax_id]) for syntax_id in to_validate_ids],
                     levelCategoryname,
@@ -775,7 +804,7 @@ def start(request: Request,
                 ),
                 response_schema=ValidationList,
             )
-            validations = ValidationList.model_validate_json(val_response.text).validations
+            validations = ValidationList.model_validate_json(val_response).validations
 
             print(f"2-prompt: {build_validation_prompt([(syntax_id, *pending_syntax[syntax_id], japanese_sentences[syntax_id]) for syntax_id in to_validate_ids], levelCategoryname, levelname)}")
             print(f"validations: {validations}")
@@ -827,6 +856,9 @@ def start(request: Request,
          "next": "/question"
         })
 
+    # remember the chosen AI so the start page pre-selects it next time
+    response.set_cookie(key="ai_provider", value=str(aiProviderSelect), httponly=True)
+
     return response
 
 @app.post("/resume_transaction")
@@ -842,7 +874,7 @@ def resume_transaction(request: Request,
             cursor = conn.cursor()
 
             cursor.execute(
-                "select start_date, number_questions, level_category, level "
+                "select start_date, number_questions, level_category, level, ai_provider "
                 "from T_Start "
                 "where session_id = %s and start_id = %s",
                 (sessionId, startId)
@@ -870,15 +902,16 @@ def resume_transaction(request: Request,
 
             cursor.execute(
                 "Insert into T_Start "
-                "(session_id, start_id, start_date, number_questions, level_category, level, complete_flg, previous_session_id, previous_start_id, update_date, create_date) "
+                "(session_id, start_id, start_date, number_questions, level_category, level, ai_provider, complete_flg, previous_session_id, previous_start_id, update_date, create_date) "
                 "values "
-                "(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                "(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                 (currentSessionId,
                  newStartId,
                  old_start[0],
                  old_start[1],
                  old_start[2],
                  old_start[3],
+                 old_start[4],
                  0,
                  sessionId,
                  startId,
@@ -996,7 +1029,7 @@ def answer(request: Request,
             cursor = conn.cursor()
         
             cursor.execute(
-                "select M1.syntax, T1.japanese_sentence, T2.number_questions "
+                "select M1.syntax, T1.japanese_sentence, T2.number_questions, T2.ai_provider "
                 "from T_History T1 "
                 "inner join M_Syntax M1 "
                 "on M1.user_id = %s and M1.syntax_id = T1.syntax_id "
@@ -1012,11 +1045,12 @@ def answer(request: Request,
     finally:
         conn.close()
 
-    response_api = call_gemini_api(
+    response_api = call_ai_api(
+        syntax_data[3],
         prompt=build_evaluate_prompt(answer, syntax_data[0], syntax_data[1]),
         response_schema=EvaluationList,
     )
-    evaluations = EvaluationList.model_validate_json(response_api.text).evaluations
+    evaluations = EvaluationList.model_validate_json(response_api).evaluations
 
     conn = db_connect()
     try:
@@ -1190,6 +1224,59 @@ def fix_result(request: Request,
 
     return JSONResponse({"success": True})
 
+MAX_TRANSCRIBE_BYTES = 5 * 1024 * 1024  # ~80 seconds of 16kHz mono WAV
+
+@app.post("/transcribe")
+def transcribe(sessionId: str = Form(...),
+               audio: UploadFile = File(...)):
+    """Voice-input fallback: transcribe recorded English speech with Gemini."""
+
+    if not session_exists(sessionId):
+        return JSONResponse({"error": "invalid session"}, status_code=401)
+
+    audio_bytes = audio.file.read(MAX_TRANSCRIBE_BYTES + 1)
+    if not audio_bytes:
+        return JSONResponse({"error": "empty audio"}, status_code=400)
+    if len(audio_bytes) > MAX_TRANSCRIBE_BYTES:
+        return JSONResponse({"error": "audio too long"}, status_code=413)
+
+    gemini_models = [row[2] for row in get_ai_provider_master_data()
+                     if row[0] // AI_PROVIDER_ID_BLOCK == AI_PROVIDER_GEMINI]
+    if not gemini_models:
+        return JSONResponse({"error": "no Gemini model in M_AI_Provider"}, status_code=500)
+
+    try:
+        with genai.Client(api_key=os.getenv("GEMINI_API_KEY")) as client:
+            response_api = call_gemini_with_retry(
+                client,
+                model=gemini_models[0],
+                contents=[
+                    types.Part.from_bytes(data=audio_bytes, mime_type=audio.content_type or "audio/wav"),
+                    "Transcribe this English speech exactly as spoken. "
+                    "Do not correct grammar or wording. "
+                    "Return only the transcript text, with no quotes or extra words. "
+                    "If there is no speech, return an empty string.",
+                ],
+            )
+    except Exception as e:
+        print(f"transcribe error: {e}")
+        return JSONResponse({"error": "transcription failed"}, status_code=502)
+
+    return JSONResponse({"text": (response_api.text or "").strip()})
+
+def session_exists(sessionId: str) -> bool:
+    conn = db_connect()
+    try:
+        with conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "select 1 from T_Session where session_id = %s",
+                (sessionId,)
+            )
+            return cursor.fetchone() is not None
+    finally:
+        conn.close()
+
 @app.get("/result")
 def result_page(request: Request):
 
@@ -1287,14 +1374,72 @@ def build_evaluate_prompt(user_answer: str, syntax: str, japanese_sentence: str)
         "and a brief within 100 characters explanation in <Explanation>."
     )
 
-def call_gemini_api(prompt: str, response_schema: BaseModel):
+def get_ai_provider(request: Request) -> int:
+    """ai_provider_id last chosen on the start page (stored in a cookie), used to pre-select the dropdown."""
+    provider = request.cookies.get("ai_provider", "")
+    return int(provider) if provider.isdigit() else DEFAULT_AI_PROVIDER
+
+def get_ai_provider_master_data():
+    """Active rows of M_AI_Provider as [(ai_provider_id, ai_provider_name, model_name), ...]."""
+    conn = db_connect()
+    try:
+        with conn:
+            cursor = conn.cursor()
+
+            cursor.execute(
+                "select ai_provider_id, ai_provider_name, model_name "
+                "from M_AI_Provider "
+                "where delete_flg = 0 "
+                "order by ai_provider_id"
+            )
+            ai_provider_data = cursor.fetchall()
+    finally:
+        conn.close()
+
+    return ai_provider_data
+
+def get_ai_model_name(ai_provider_id: int) -> str:
+    """model_name of the given ai_provider_id in M_AI_Provider."""
+    conn = db_connect()
+    try:
+        with conn:
+            cursor = conn.cursor()
+
+            cursor.execute(
+                "select model_name "
+                "from M_AI_Provider "
+                "where ai_provider_id = %s",
+                (ai_provider_id,)
+            )
+            model_data = cursor.fetchone()
+    finally:
+        conn.close()
+
+    if model_data is None:
+        raise ValueError(f"ai_provider_id {ai_provider_id} is not registered in M_AI_Provider")
+
+    return model_data[0]
+
+def call_ai_api(ai_provider_id: int, prompt: str, response_schema: type[BaseModel]) -> str:
+    """Send the prompt to the AI model of the given ai_provider_id and return the JSON text."""
+    model = get_ai_model_name(ai_provider_id)
+    provider = ai_provider_id // AI_PROVIDER_ID_BLOCK
+
+    if provider == AI_PROVIDER_GEMINI:
+        return call_gemini_api(prompt=prompt, response_schema=response_schema, model=model).text
+    if provider == AI_PROVIDER_CEREBRAS:
+        return call_cerebras_api(prompt=prompt, response_schema=response_schema, model=model)
+
+    raise ValueError(f"ai_provider_id {ai_provider_id} has no API implementation")
+
+def call_gemini_api(prompt: str, response_schema: BaseModel, model: str):
 
     api_key = os.getenv("GEMINI_API_KEY")
 
     with genai.Client(api_key=api_key) as client:
         response_api = call_gemini_with_retry(
             client,
-            model="gemini-3.1-flash-lite",
+            model=model,
             contents=prompt,
             config=types.GenerateContentConfig(
                 response_mime_type="application/json",
@@ -1325,6 +1470,50 @@ def call_gemini_with_retry(client, **kwargs):
                 time.sleep(wait)
 
     raise last_error
+
+def call_cerebras_api(prompt: str, response_schema: type[BaseModel], model: str) -> str:
+    """Send the prompt to Cerebras and return the JSON text that matches response_schema."""
+
+    api_key = os.getenv("CEREBRAS_API_KEY")
+
+    # max_retries: the SDK retries 429 / 5xx / connection errors with exponential backoff
+    with Cerebras(api_key=api_key, max_retries=3) as client:
+        completion = client.chat.completions.create(
+            messages=[{"role": "user", "content": prompt}],
+            model=model,
+            max_completion_tokens=8192,
+            temperature=0.2,
+            top_p=1,
+            stream=False,
+            reasoning_effort="medium",
+            response_format={
+                "type": "json_schema",
+                "json_schema": {
+                    "name": response_schema.__name__,
+                    "strict": True,
+                    "schema": build_strict_json_schema(response_schema),
+                },
+            },
+        )
+
+    return completion.choices[0].message.content
+
+def build_strict_json_schema(response_schema: type[BaseModel]) -> dict:
+    """Pydantic JSON schema with additionalProperties=false on every object (required by strict mode)."""
+
+    def strict(node):
+        if isinstance(node, dict):
+            if node.get("type") == "object":
+                node["additionalProperties"] = False
+            node.pop("title", None)
+            for value in node.values():
+                strict(value)
+        elif isinstance(node, list):
+            for value in node:
+                strict(value)
+        return node
+
+    return strict(response_schema.model_json_schema())
 
 def get_false_syntax_id_list(sessionId: str, sessionData: sessionData):
     conn = db_connect()
@@ -1485,7 +1674,7 @@ def get_start_data(sessionId: str, startId: str):
             cursor = conn.cursor()
         
             cursor.execute(
-                "select * "
+                "select session_id, start_id, start_date, number_questions, level_category, level, ai_provider "
                 "from T_Start "
                 "where session_id = %s and start_id = %s",
                 (sessionId, startId)
@@ -1500,5 +1689,6 @@ def get_start_data(sessionId: str, startId: str):
         start_date = start_data[2],
         number_questions = start_data[3],
         level_category = start_data[4],
-        level = start_data[5]
+        level = start_data[5],
+        ai_provider = start_data[6]
     )
