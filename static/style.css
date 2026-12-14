@@ -213,6 +213,8 @@ button:hover {
 }
 
 #voiceButton {
+  flex: 0 0 auto;
+  width: auto;
   margin-top: 6px;
   padding: 10px 14px;
   font-size: 18px;
